@@ -1,0 +1,215 @@
+import OpenAI from 'openai';
+import { writeFile, mkdir } from 'fs/promises';
+import { resolve, dirname } from 'path';
+import type {
+  VideoGenerationRequest,
+  VideoGenerationResponse,
+  GeneratorOptions,
+} from './types';
+
+export class SoraVideoGenerator {
+  private openai: OpenAI;
+  private options: GeneratorOptions;
+
+  constructor(apiKey: string, options: GeneratorOptions = {}) {
+    this.openai = new OpenAI({ apiKey });
+    this.options = {
+      maxWaitTime: options.maxWaitTime || 600000,
+      pollInterval: options.pollInterval || 5000,
+      outputPath: options.outputPath || './videos',
+      verbose: options.verbose || false,
+      ...options,
+    };
+  }
+
+  private log(message: string): void {
+    if (this.options.verbose) {
+      console.log(message);
+    }
+  }
+
+  async createVideo(request: VideoGenerationRequest): Promise<VideoGenerationResponse> {
+    this.log(`🎬 Submitting video generation request...`);
+    this.log(`📝 Prompt: "${request.prompt}"`);
+    this.log(`🎥 Model: ${request.model}`);
+
+    try {
+      const params: any = {
+        model: request.model,
+        prompt: request.prompt,
+      };
+
+      // Map user-facing parameter names to Sora API parameter names
+      // Note: API expects seconds as string ('4', '8', or '12')
+      if (request.duration) {
+        params.seconds = String(request.duration);
+      }
+
+      if (request.resolution) {
+        params.size = request.resolution;
+      }
+
+      if (request.imageUrl && request.model.includes('i2v')) {
+        params.input_reference = request.imageUrl;
+      }
+
+      // Check if videos API exists
+      if (!(this.openai as any).videos) {
+        throw new Error(
+          'Videos API not available in your OpenAI SDK version.\n\n' +
+          'The Sora API requires:\n' +
+          '1. OpenAI SDK v5.0.0+ with Sora support (currently in beta)\n' +
+          '2. Access to Sora API (ChatGPT Pro subscription or API invite)\n' +
+          '3. A valid API key with Sora permissions\n\n' +
+          'To upgrade: bun install openai@latest\n' +
+          'Check access: https://platform.openai.com/docs/guides/sora'
+        );
+      }
+
+      // @ts-ignore - OpenAI videos API types are not yet available
+      const video = await this.openai.videos.create(params);
+
+      this.log(`✅ Video ID: ${video.id}`);
+      this.log(`📊 Status: ${video.status}`);
+
+      return video as unknown as VideoGenerationResponse;
+    } catch (error: any) {
+      throw new Error(`Failed to create video: ${error.message}`);
+    }
+  }
+
+  async checkStatus(videoId: string): Promise<VideoGenerationResponse> {
+    try {
+      // @ts-ignore - OpenAI videos API types are not yet available
+      const video = await this.openai.videos.retrieve(videoId);
+      return video as unknown as VideoGenerationResponse;
+    } catch (error: any) {
+      throw new Error(`Failed to check video status: ${error.message}`);
+    }
+  }
+
+  async waitForCompletion(
+    videoId: string,
+    onProgress?: (progress: number, status: string) => void
+  ): Promise<VideoGenerationResponse> {
+    const startTime = Date.now();
+    let checkCount = 0;
+
+    this.log('⏳ Waiting for video generation...');
+
+    while (Date.now() - startTime < this.options.maxWaitTime!) {
+      checkCount++;
+      const video = await this.checkStatus(videoId);
+
+      const progress = (video as any).progress || 0;
+
+      if (onProgress) {
+        onProgress(progress, video.status);
+      }
+
+      this.log(
+        `⚙️  Check #${checkCount} | Status: ${video.status} | Progress: ${progress}%`
+      );
+
+      if (video.status === 'succeeded') {
+        this.log('✨ Video generation completed!');
+        return video;
+      }
+
+      if (video.status === 'failed') {
+        const error = video.error;
+        if (error) {
+          throw new Error(`${error.code}: ${error.message}`);
+        }
+        throw new Error('Video generation failed without error details');
+      }
+
+      if (video.status === 'cancelled') {
+        throw new Error('Video generation was cancelled');
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, this.options.pollInterval));
+    }
+
+    throw new Error('Timeout waiting for video generation');
+  }
+
+  async downloadVideo(video: VideoGenerationResponse, outputPath: string): Promise<string> {
+    this.log('⬇️  Downloading video...');
+
+    if (!video.url) {
+      throw new Error('Video URL not available');
+    }
+
+    try {
+      await mkdir(dirname(outputPath), { recursive: true });
+
+      const response = await fetch(video.url, {
+        headers: {
+          Authorization: `Bearer ${this.openai.apiKey}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Download failed: ${response.status} ${response.statusText}`);
+      }
+
+      const buffer = await response.arrayBuffer();
+      await writeFile(outputPath, Buffer.from(buffer));
+
+      const sizeMB = buffer.byteLength / (1024 * 1024);
+      this.log(`✅ Video saved as ${outputPath}`);
+      this.log(`📁 File size: ${sizeMB.toFixed(2)} MB`);
+
+      return outputPath;
+    } catch (error: any) {
+      throw new Error(`Failed to download video: ${error.message}`);
+    }
+  }
+
+  async generateVideo(
+    request: VideoGenerationRequest,
+    onProgress?: (progress: number, status: string) => void
+  ): Promise<string> {
+    try {
+      const video = await this.createVideo(request);
+      const completed = await this.waitForCompletion(video.id, onProgress);
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
+      const modelName = request.model.replace('sora-', '');
+      const filename = `sora_${modelName}_${timestamp}.mp4`;
+      const outputPath = resolve(this.options.outputPath!, filename);
+
+      await this.downloadVideo(completed, outputPath);
+
+      return outputPath;
+    } catch (error: any) {
+      console.error('❌ Error:', error.message);
+      throw error;
+    }
+  }
+
+  async generateBatch(
+    requests: VideoGenerationRequest[],
+    onProgress?: (index: number, progress: number, status: string) => void
+  ): Promise<string[]> {
+    const results: string[] = [];
+
+    for (let i = 0; i < requests.length; i++) {
+      console.log(`\n🎬 Generating video ${i + 1}/${requests.length}`);
+      try {
+        const outputPath = await this.generateVideo(requests[i], (progress, status) => {
+          if (onProgress) {
+            onProgress(i, progress, status);
+          }
+        });
+        results.push(outputPath);
+      } catch (error: any) {
+        console.error(`❌ Failed to generate video ${i + 1}: ${error.message}`);
+        results.push('');
+      }
+    }
+
+    return results;
+  }
+}

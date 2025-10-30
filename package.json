@@ -1,0 +1,55 @@
+{
+  "name": "sora-video-generator",
+  "version": "2.0.0",
+  "description": "CLI tool for generating videos with OpenAI Sora 2 API",
+  "type": "module",
+  "license": "MIT",
+  "author": "Sora Video Generator Contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/francescooddo/sora-video-generator.git"
+  },
+  "homepage": "https://github.com/francescooddo/sora-video-generator#readme",
+  "bugs": {
+    "url": "https://github.com/francescooddo/sora-video-generator/issues"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  },
+  "bin": {
+    "sora": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "bun build src/cli.ts --outdir dist --target bun",
+    "dev": "bun src/cli.ts",
+    "start": "bun dist/cli.js",
+    "generate": "bun src/cli.ts generate",
+    "interactive": "bun src/cli.ts interactive",
+    "i": "bun src/cli.ts i",
+    "models": "bun src/cli.ts models",
+    "legacy": "bun sora-video-generator.ts",
+    "type-check": "bunx tsc --noEmit",
+    "test": "bun run type-check && bun run build"
+  },
+  "keywords": [
+    "sora",
+    "sora-2",
+    "openai",
+    "video-generation",
+    "ai",
+    "cli",
+    "text-to-video",
+    "image-to-video",
+    "bun"
+  ],
+  "dependencies": {
+    "@inquirer/prompts": "^7.9.0",
+    "commander": "^12.1.0",
+    "openai": "^6.7.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.2"
+  }
+}

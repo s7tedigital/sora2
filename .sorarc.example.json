@@ -1,0 +1,8 @@
+{
+  "defaultModel": "sora-2-pro",
+  "defaultResolution": "1920x1080",
+  "defaultDuration": 15,
+  "outputDir": "./videos",
+  "maxWaitTime": 600000,
+  "pollInterval": 5000
+}
