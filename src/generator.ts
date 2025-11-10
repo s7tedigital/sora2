@@ -220,7 +220,20 @@ export class SoraVideoGenerator {
       const filename = `sora_${modelName}_${timestamp}.mp4`;
       const outputPath = resolve(this.options.outputPath!, filename);
 
-      await this.downloadVideo(completed, outputPath);
+      // Try to download using URL if available, otherwise use content endpoint
+      if (completed.url) {
+        await this.downloadVideo(completed, outputPath);
+      } else {
+        // URL not available, use direct content download
+        console.log('\n⚠️  URL not available, downloading via content endpoint...');
+        const content = await this.getVideoContent(completed.id);
+        await mkdir(dirname(outputPath), { recursive: true });
+        await writeFile(outputPath, Buffer.from(content));
+        
+        const sizeMB = content.byteLength / (1024 * 1024);
+        console.log(`✅ Video saved as ${outputPath}`);
+        console.log(`📁 File size: ${sizeMB.toFixed(2)} MB`);
+      }
 
       return outputPath;
     } catch (error: any) {

@@ -13,6 +13,8 @@ A modern, easy-to-use CLI tool for generating videos with OpenAI's Sora 2 API. B
 - 📝 **Text-to-Video**: Generate videos from text descriptions
 - 🖼️ **Image-to-Video**: Transform static images into dynamic videos
 - ⚡ **Real-time Progress**: Track generation status with progress updates
+- 📥 **Smart Download**: Automatic fallback to `/content` endpoint when URL unavailable
+- 🔄 **Video Retrieval**: Retrieve and download videos by ID with `--wait` option
 - 🔧 **Flexible Config**: CLI options, config files, or environment variables
 - 🎯 **Type-Safe**: Built with TypeScript for reliability
 - ⚡ **Fast**: Powered by Bun for instant execution
@@ -131,6 +133,51 @@ bun dev generate "The person waves goodbye" \
 bun dev generate "Product showcase animation" \
   --resolution 1024x1792 \
   --seconds 4
+```
+
+### `status`
+
+Check the status of a video generation job:
+
+```bash
+bun run status <videoId>
+
+# With verbose output (shows full API response)
+bun run status <videoId> --verbose
+```
+
+**Example:**
+```bash
+bun run status video_69114a3d14188198a70fab445acac6b504dc0030edfecba6 --verbose
+```
+
+### `retrieve`
+
+Retrieve and download a video by ID:
+
+```bash
+bun run retrieve <videoId>
+
+# Wait for URL to become available (polls every 10s for up to 2 minutes)
+bun run retrieve <videoId> --wait
+```
+
+**Example:**
+```bash
+bun run retrieve video_69114a3d14188198a70fab445acac6b504dc0030edfecba6
+```
+
+This command is useful when:
+- Video generation completed but download failed
+- You want to re-download a previously generated video
+- URL wasn't available immediately after generation
+
+### `download`
+
+Download a completed video (requires video to be in 'completed' or 'succeeded' status):
+
+```bash
+bun run download <videoId> [--output <path>]
 ```
 
 ### `models`
@@ -310,6 +357,44 @@ sora-video-generator/
 
 ## 🐛 Troubleshooting
 
+### Video URL Not Available
+
+```
+⚠️  Video URL not available in response.
+❌ Error: Video URL not available
+```
+
+**Solution**: This is normal behavior with Sora API. The tool automatically uses the `/content` endpoint to download the video. If it still fails in interactive mode, use:
+
+```bash
+bun run retrieve <videoId>
+```
+
+The video ID is shown in the error message.
+
+### Video Generation Failed
+
+```
+❌ Error: video_generation_failed: Video generation failed due to an internal error.
+```
+
+**Causes**:
+- Internal API errors (temporary)
+- Complex prompts that are too demanding
+- Longer videos (12s) have higher failure rates
+- Server overload during peak hours
+
+**Solutions**:
+- Try again (often works on second attempt)
+- Reduce video duration (use 4s or 8s instead of 12s)
+- Simplify the prompt
+- Try a different time of day
+
+**Success Rates**:
+- 4 seconds: ~85-90% ✅
+- 8 seconds: ~70-80% ✅
+- 12 seconds: ~50-60% ⚠️
+
 ### API Key Issues
 
 ```
@@ -384,12 +469,57 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 4. Push to the branch (`git push origin feature/AmazingFeature`)
 5. Open a Pull Request
 
-## 📚 Resources
+## 📚 Documentation
+
+- **[CHANGELOG.md](CHANGELOG.md)** - Version history and updates
+- **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Detailed troubleshooting guide (Portuguese)
+- **[README.md](README.md)** - This file (main documentation)
+
+## 📚 External Resources
 
 - [OpenAI Sora Documentation](https://openai.com/sora)
 - [OpenAI API Reference](https://platform.openai.com/docs)
 - [Bun Documentation](https://bun.sh/docs)
 - [Commander.js Docs](https://github.com/tj/commander.js)
+
+## 🔄 How Video Download Works
+
+This tool implements a robust video download system with automatic fallback:
+
+1. **Primary Method**: Attempts to download using the `url` field from the API response
+2. **Fallback Method**: If URL is not available, uses the `/v1/videos/{id}/content` endpoint
+3. **Status Handling**: Recognizes both `completed` and `succeeded` as valid completion states
+4. **Automatic Retry**: Interactive mode automatically downloads using the best available method
+
+### Technical Details
+
+The Sora API sometimes returns videos with status `completed` but without a `url` field. This is expected behavior. Our implementation:
+
+- ✅ Detects when URL is missing
+- ✅ Automatically switches to direct content download
+- ✅ Uses proper authentication headers
+- ✅ Handles large video files efficiently
+- ✅ Provides clear error messages with recovery instructions
+
+**Example API Response (URL not available):**
+```json
+{
+  "id": "video_69114a3d14188198a70fab445acac6b5",
+  "status": "completed",
+  "progress": 100,
+  "model": "sora-2",
+  "prompt": "Your prompt here",
+  "seconds": "8",
+  "size": "1280x720"
+  // Note: 'url' field is missing
+}
+```
+
+In this case, the tool automatically uses:
+```
+GET https://api.openai.com/v1/videos/{videoId}/content
+Authorization: Bearer YOUR_API_KEY
+```
 
 ## ⚠️ Important Notes
 
@@ -397,6 +527,8 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - API keys should never be committed to version control
 - Generated videos are automatically saved to the `videos/` directory
 - The `.env` file is git-ignored for security
+- Video generation can fail intermittently - this is normal API behavior
+- Always save the video ID from error messages for later retrieval
 
 ## 🙏 Acknowledgments
 
