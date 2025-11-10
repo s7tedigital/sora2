@@ -14,7 +14,7 @@ export class SoraVideoGenerator {
   constructor(apiKey: string, options: GeneratorOptions = {}) {
     this.openai = new OpenAI({ apiKey });
     this.options = {
-      maxWaitTime: options.maxWaitTime || 600000,
+      maxWaitTime: options.maxWaitTime || 1200000,
       pollInterval: options.pollInterval || 5000,
       outputPath: options.outputPath || './videos',
       verbose: options.verbose || false,
@@ -88,6 +88,28 @@ export class SoraVideoGenerator {
     }
   }
 
+  async getVideoContent(videoId: string): Promise<ArrayBuffer> {
+    try {
+      // Use the /content endpoint to download video directly
+      const url = `https://api.openai.com/v1/videos/${videoId}/content`;
+      
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${this.openai.apiKey}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const buffer = await response.arrayBuffer();
+      return buffer;
+    } catch (error: any) {
+      throw new Error(`Failed to get video content: ${error.message}`);
+    }
+  }
+
   async waitForCompletion(
     videoId: string,
     onProgress?: (progress: number, status: string) => void
@@ -111,8 +133,20 @@ export class SoraVideoGenerator {
         `⚙️  Check #${checkCount} | Status: ${video.status} | Progress: ${progress}%`
       );
 
-      if (video.status === 'succeeded') {
+      if (video.status === 'completed' || video.status === 'succeeded') {
         this.log('✨ Video generation completed!');
+        
+        // Check if URL is available, if not, wait a bit more
+        if (!video.url) {
+          this.log('⏳ Waiting for video URL to become available...');
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          const updatedVideo = await this.checkStatus(videoId);
+          if (updatedVideo.url) {
+            return updatedVideo;
+          }
+          // If still no URL after waiting, return anyway and let download handle it
+        }
+        
         return video;
       }
 
@@ -138,6 +172,12 @@ export class SoraVideoGenerator {
     this.log('⬇️  Downloading video...');
 
     if (!video.url) {
+      console.error('\n⚠️  Video URL not available in response.');
+      console.error('📋 Video ID:', video.id);
+      console.error('📊 Status:', video.status);
+      console.error('\n💡 The video was generated but the download URL is not available yet.');
+      console.error('   This can happen with the Sora API. Try retrieving it later with:');
+      console.error(`   bun run src/cli.ts retrieve ${video.id}\n`);
       throw new Error('Video URL not available');
     }
 
@@ -211,5 +251,77 @@ export class SoraVideoGenerator {
     }
 
     return results;
+  }
+
+  async retrieveAndDownload(videoId: string, outputPath?: string, waitForUrl: boolean = false): Promise<string> {
+    console.log(`🔍 Retrieving video ${videoId}...`);
+    
+    let video = await this.checkStatus(videoId);
+    
+    console.log(`📊 Status: ${video.status}`);
+    
+    if (video.status !== 'completed' && video.status !== 'succeeded') {
+      throw new Error(`Video is not ready. Current status: ${video.status}`);
+    }
+    
+    // If URL not available, try to get content directly
+    if (!video.url) {
+      console.log('⚠️  URL not available, trying to get content directly...');
+      
+      try {
+        const content = await this.getVideoContent(videoId);
+        
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
+        const filename = `sora_${videoId}_${timestamp}.mp4`;
+        const finalPath = outputPath || resolve(this.options.outputPath!, filename);
+        
+        await mkdir(dirname(finalPath), { recursive: true });
+        await writeFile(finalPath, Buffer.from(content));
+        
+        const sizeMB = content.byteLength / (1024 * 1024);
+        console.log(`✅ Video saved as ${finalPath}`);
+        console.log(`📁 File size: ${sizeMB.toFixed(2)} MB`);
+        
+        return finalPath;
+      } catch (contentError: any) {
+        console.log(`⚠️  Direct content retrieval failed: ${contentError.message}`);
+        
+        // If direct content fails and waitForUrl is true, poll for URL
+        if (waitForUrl) {
+          console.log('⏳ Waiting for video URL to become available...');
+          const maxAttempts = 12; // 12 attempts = 2 minutes
+          const pollInterval = 10000; // 10 seconds
+          
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            console.log(`   Attempt ${attempt}/${maxAttempts}...`);
+            await new Promise((resolve) => setTimeout(resolve, pollInterval));
+            
+            video = await this.checkStatus(videoId);
+            
+            if (video.url) {
+              console.log('✅ URL is now available!');
+              break;
+            }
+          }
+        }
+        
+        if (!video.url) {
+          throw new Error('Video URL is still not available. The video may need more time to process.');
+        }
+      }
+    }
+    
+    // If we have URL, use normal download
+    if (video.url) {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
+      const filename = `sora_${videoId}_${timestamp}.mp4`;
+      const finalPath = outputPath || resolve(this.options.outputPath!, filename);
+      
+      await this.downloadVideo(video, finalPath);
+      
+      return finalPath;
+    }
+    
+    throw new Error('Unable to retrieve video content');
   }
 }

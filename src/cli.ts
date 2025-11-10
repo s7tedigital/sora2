@@ -104,6 +104,7 @@ program
   .description('Check the status of a video generation job')
   .argument('<videoId>', 'Video generation job ID')
   .option('-c, --config <path>', 'Config file path')
+  .option('-v, --verbose', 'Show full response object')
   .action(async (videoId: string, options: CLIOptions) => {
     try {
       const config = await loadConfig(options.config);
@@ -134,6 +135,11 @@ program
         console.log(`Error: ${video.error.code} - ${video.error.message}`);
       }
       console.log('='.repeat(50));
+      
+      if (options.verbose) {
+        console.log('\n📋 Full Response:');
+        console.log(JSON.stringify(video, null, 2));
+      }
     } catch (error: any) {
       console.error('💥 Failed to check status:', error.message);
       process.exit(1);
@@ -160,7 +166,7 @@ program
       const generator = new SoraVideoGenerator(config.apiKey!);
       const video = await generator.checkStatus(videoId);
 
-      if (video.status !== 'succeeded') {
+      if (video.status !== 'succeeded' && video.status !== 'completed') {
         console.error(`❌ Video is not ready yet. Current status: ${video.status}`);
         process.exit(1);
       }
@@ -172,6 +178,37 @@ program
       console.log(`✅ Video downloaded successfully to: ${outputPath}`);
     } catch (error: any) {
       console.error('💥 Failed to download video:', error.message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command('retrieve')
+  .description('Retrieve and download a video by ID')
+  .argument('<videoId>', 'Video generation job ID')
+  .option('-o, --output <path>', 'Output file path')
+  .option('-w, --wait', 'Wait for URL to become available (polls every 10s for up to 2 minutes)')
+  .option('-c, --config <path>', 'Config file path')
+  .action(async (videoId: string, options: CLIOptions) => {
+    try {
+      const config = await loadConfig(options.config);
+      const errors = validateConfig(config);
+
+      if (errors.length > 0) {
+        console.error('❌ Configuration errors:');
+        errors.forEach((error) => console.error(`   ${error}`));
+        process.exit(1);
+      }
+
+      const generator = new SoraVideoGenerator(config.apiKey!, {
+        outputPath: config.outputDir || './videos',
+      });
+
+      const outputPath = await generator.retrieveAndDownload(videoId, options.output, (options as any).wait);
+      console.log(`\n✅ Video downloaded successfully!`);
+      console.log(`📁 Saved to: ${outputPath}`);
+    } catch (error: any) {
+      console.error('\n💥 Failed to retrieve video:', error.message);
       process.exit(1);
     }
   });

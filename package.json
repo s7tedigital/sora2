@@ -27,6 +27,9 @@
     "interactive": "bun src/cli.ts interactive",
     "i": "bun src/cli.ts i",
     "models": "bun src/cli.ts models",
+    "status": "bun src/cli.ts status",
+    "retrieve": "bun src/cli.ts retrieve",
+    "download": "bun src/cli.ts download",
     "legacy": "bun sora-video-generator.ts",
     "type-check": "bunx tsc --noEmit",
     "test": "bun run type-check && bun run build"
